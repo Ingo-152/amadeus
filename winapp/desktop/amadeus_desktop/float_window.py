@@ -527,6 +527,7 @@ class FloatWindow:
             token,
             lambda x, y: self._api.set_rect(hwnd, resize_rect(start, edge, x - cx, y - cy, min_w, min_h)),
             None,
+            0.006 if edge == "move" else 0.015,  # a new size costs the page a layout: once per screen frame
         )
 
     def refresh(self) -> None:
@@ -596,7 +597,12 @@ class FloatWindow:
             work()
 
     def _follow(
-        self, hwnd: int, token: int, place: Callable[[int, int], None], released: Callable[[], None] | None
+        self,
+        hwnd: int,
+        token: int,
+        place: Callable[[int, int], None],
+        released: Callable[[], None] | None,
+        every: float = 0.006,
     ) -> None:
         def work() -> None:
             last = None
@@ -614,7 +620,7 @@ class FloatWindow:
                         if released is not None:
                             released()
                         return
-                time.sleep(0.006)
+                time.sleep(every)
 
         threading.Thread(target=work, name="amadeus-window-drag", daemon=True).start()
 

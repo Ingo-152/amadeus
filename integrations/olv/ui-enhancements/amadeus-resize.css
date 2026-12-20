@@ -40,6 +40,12 @@ body.amd-phone-on:not(.amd-mini) #live2d-internal-wrapper {
   transform: none !important;
 }
 
+/* The drawing follows the window at once; its resolution follows when the window is still (canvasHold) */
+#live2d-internal-wrapper #canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
 body.amd-phone-on.amd-lab-open:not(.amd-mini) [data-amd="side"] .cs-main-container,
 body.amd-phone-on.amd-lab-open:not(.amd-mini) [data-amd="side"] .cs-chat-container,
 body.amd-phone-on.amd-lab-open:not(.amd-mini) [data-amd="side"] .cs-message-list,

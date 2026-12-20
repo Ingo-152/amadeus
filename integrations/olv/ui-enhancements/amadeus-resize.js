@@ -311,6 +311,42 @@
     setTimeout(() => window.dispatchEvent(new Event("resize")), 40);
   }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
+  /* Giving the canvas a new size clears it, and OLV does that twice per resize event, also in frames its frame limit
+     skips: while a window was dragged she was blank most of the time. So the sizes OLV sets are only noted. The picture
+     is stretched by CSS and drawn with the proportions it has on the screen; the new size is taken when the window
+     has been still for a moment, right before a draw, so no frame is empty. */
+  const SETTLE_MS = 140;
+  const canvasHold = { el: null, want: null, at: 0 };
+  function holdCanvas(cvs) {
+    if (canvasHold.el === cvs) return;
+    canvasHold.el = cvs; canvasHold.want = null;
+    ["width", "height"].forEach((k) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, k);
+      Object.defineProperty(cvs, k, {
+        configurable: true,
+        get() { return d.get.call(this); },
+        set(v) {
+          v = Math.round(v);
+          const h = canvasHold, want = h.want || { width: this.width, height: this.height };
+          if (Math.abs(want[k] - v) > 1) { want[k] = v; h.want = want; h.at = performance.now(); }
+        },
+      });
+    });
+  }
+  function settleCanvas(cvs) {
+    const h = canvasHold, w = h.want;
+    if (!w || w.width < 1 || w.height < 1) return;
+    if (performance.now() - h.at < SETTLE_MS && !document.documentElement.classList.contains("amd-win-swap")) return;
+    h.want = null;
+    const P = HTMLCanvasElement.prototype;
+    if (Math.abs(cvs.width - w.width) <= 1 && Math.abs(cvs.height - w.height) <= 1) return;
+    Object.getOwnPropertyDescriptor(P, "width").set.call(cvs, w.width);
+    Object.getOwnPropertyDescriptor(P, "height").set.call(cvs, w.height);
+    const gl = cvs.getContext("webgl2") || cvs.getContext("webgl");
+    if (gl) gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 0); // OLV maps the mouse with the canvas size
+  }
+
   // Prevent OLV's LAppLive2DManager.onUpdate() from calling _modelMatrix.setWidth(2)
   // when the stage is narrower than tall (o < s), and maintain consistent subject area
   // across narrow, normal, and wide stage aspect ratios.
@@ -332,7 +368,9 @@
       if (!cvs || !models || typeof models.getSize !== "function" || cvs.width <= 0 || cvs.height <= 0) {
         return origUpdate.apply(this, arguments);
       }
-      const o = cvs.width, s = cvs.height, a = o / s;
+      holdCanvas(cvs);
+      settleCanvas(cvs);
+      const o = cvs.clientWidth || cvs.width, s = cvs.clientHeight || cvs.height, a = o / s;
       const n = models.getSize();
       for (let i = 0; i < n; i++) {
         const m = this.getModel(i);
