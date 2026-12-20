@@ -459,3 +459,18 @@ html.amd-solo-compact body.amd-stage-solo [data-amd="footer"] {
   right: 0;
   bottom: 0;
 }
+
+/* Full screen: only for the popped-out stage in the Windows shell */
+.amd-title .ctl button.amd-full-btn {
+  display: none;
+}
+
+body.amd-stage-solo .amd-title .ctl button.amd-full-btn {
+  display: grid;
+}
+
+.amd-title .ctl button.amd-full-btn svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}

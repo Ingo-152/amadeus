@@ -1,6 +1,7 @@
 /* AMADEUS desktop windows (Windows shell only; desktop/amadeus_desktop/float_window.py does the window work).
    - Mini mode = the phone alone on the desktop: the shell cuts the window to the parts of the page reported here.
-   - Stage pop-out = a window without the Windows frame: the page's title bar moves it, its edges resize it.
+   - Stage pop-out = a window without the Windows frame: the page's title bar moves it (the system does the moving,
+     so it snaps like any window), its edges resize it, double-click maximizes, F11 / the button = full screen.
    In a plain browser available() is false and nothing changes. Revert: remove its <script> tag. */
 (function () {
   "use strict";
@@ -108,8 +109,9 @@
 
   /* ---------------------------------------------------------------- stage window without a frame */
   const EDGE = 8, CORNER = 18;
-  let edgeCls = "", frameless = false;
+  let edgeCls = "", frameless = false, size = { full: false, max: false }, press = { t: 0, x: 0, y: 0 };
   function edgeAt(e) {
+    if (size.full || size.max) return "";
     const x = e.clientX, y = e.clientY, W = window.innerWidth, H = window.innerHeight;
     if (x >= EDGE && y >= EDGE && x < W - EDGE && y < H - EDGE) return "";
     return (y < CORNER ? "n" : y >= H - CORNER ? "s" : "") + (x < CORNER ? "w" : x >= W - CORNER ? "e" : "");
@@ -129,7 +131,31 @@
     const edge = edgeAt(e) || (movable(e.target) ? "move" : "");
     if (!edge) return;
     e.preventDefault(); e.stopPropagation();
+    if (edge === "move") { // the system takes the mouse while it moves the window: no dblclick event reaches the page
+      const twice = e.timeStamp - press.t < 450 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6;
+      press = { t: twice ? 0 : e.timeStamp, x: e.clientX, y: e.clientY };
+      if (twice) { setSize("max"); return; }
+      if (size.full) return;
+    }
     post({ cmd: "soloDrag", edge, dpr: dpr() });
+  }, true);
+  function showSize(v) {
+    size = v && frameless ? { full: !!v.full, max: !!v.max } : { full: false, max: false };
+    if (size.full || size.max) setEdge("");
+    if (A.stageSolo && A.stageSolo.showSize) A.stageSolo.showSize(size);
+  }
+  const setSize = (to) => post({ cmd: "soloSize", to }).then(showSize);
+  let asked = 0;
+  window.addEventListener("resize", () => { // snapped or maximized by the system: ask
+    if (!frameless) return;
+    clearTimeout(asked); asked = setTimeout(() => { if (frameless) setSize(); }, 150);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (!frameless || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (e.key === "F11") setSize("full");
+    else if (e.key === "Escape" && size.full) setSize("normal");
+    else return;
+    e.preventDefault(); e.stopPropagation();
   }, true);
 
   A.soloWin = {
@@ -137,16 +163,17 @@
     /** The window shrinks to `rect` (the stage, page px) and loses its frame. */
     async enter(rect) {
       const ok = await post({ cmd: "setStageSolo", solo: true, rect, dpr: dpr() });
-      frameless = !!ok;
+      frameless = !!ok; showSize(null);
       return !!ok;
     },
     /** hide: nothing is shown until the phone floats */
     async exit(hide) {
-      frameless = false; setEdge("");
+      frameless = false; setEdge(""); showSize(null);
       return !!(await post({ cmd: "setStageSolo", solo: false, hide: !!hide }));
     },
     /** The page has its new layout: draw it, then let the shell show it. */
     async reveal() { await frame(); await frame(); await frame(); await post({ cmd: "soloReveal" }); },
+    toggleFull: () => { if (frameless) setSize("full"); },
     frame,
   };
 })();

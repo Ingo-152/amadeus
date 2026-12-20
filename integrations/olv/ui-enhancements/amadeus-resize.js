@@ -447,6 +447,14 @@
     '<rect x="7.8" y="3.2" width="6.4" height="9.6"/>' +
     '<path d="M6.2 8h2.2"/></svg>';
 
+  const ICON_FULL =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square">' +
+    '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
+  const ICON_UNFULL =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square">' +
+    '<path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg>';
+
+  let fullBtn = null;
   let isSolo = false;
   let soloBusy = false;
   let wasLabOpen = false;
@@ -485,6 +493,28 @@
     }
     soloBtn = btn;
     updateSoloBtn();
+    if (!ctl.querySelector(".amd-full-btn")) {
+      fullBtn = document.createElement("button");
+      fullBtn.type = "button";
+      fullBtn.className = "amd-full-btn";
+      fullBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        fullBtn.blur();
+        if (A.soloWin && !soloBusy) A.soloWin.toggleFull();
+      });
+      ctl.insertBefore(fullBtn, ctl.querySelector(".x"));
+      showSize({ full: false });
+    }
+  }
+
+  function showSize(v) {
+    if (!fullBtn) return;
+    const key = String(!!v.full);
+    if (fullBtn.dataset.full === key) return;
+    fullBtn.dataset.full = key;
+    fullBtn.innerHTML = v.full ? ICON_UNFULL : ICON_FULL;
+    fullBtn.title = v.full ? "Leave full screen (Esc)" : "Full screen (F11)";
+    fullBtn.setAttribute("aria-pressed", key);
   }
 
   new MutationObserver(ensureSoloBtn).observe(document.getElementById("root") || document.body, {
@@ -756,6 +786,7 @@
     exit: () => setStageSolo(false),
     exitInstant,
     leaveForPhone,
+    showSize,
     isSolo: () => isSolo,
   };
 

@@ -468,7 +468,7 @@ class DesktopController:
         s = self.settings.data
         dirty = False
 
-        if cmd in ("floatStart", "floatShape", "floatDrag", "floatHome", "floatEnd", "soloDrag", "soloReveal"):
+        if cmd in ("floatStart", "floatShape", "floatDrag", "floatHome", "floatEnd", "soloDrag", "soloReveal", "soloSize"):
             return self._emit_ui(cmd, msg)
         if cmd == "setStageSolo":  # the page waits for the answer: the window has changed by then
             solo = bool(msg.get("solo", False))
@@ -751,6 +751,8 @@ class DesktopApp:
             self.float.drag_solo(payload)
         elif event == "soloReveal":
             self.float.reveal()
+        elif event == "soloSize":
+            return self.float.solo_size(payload)
         elif event == "restore_big":
             self._restore_big()
         elif event == "set_mini":
@@ -1051,6 +1053,7 @@ class DesktopApp:
             width=1080,
             height=720,
             on_top=bool(self.controller.settings.data.get("onTop", False)),
+            background_color="#0C0C0E",  # shown for a moment where a growing window is not drawn yet
         )
 
         def on_main_loaded() -> None:

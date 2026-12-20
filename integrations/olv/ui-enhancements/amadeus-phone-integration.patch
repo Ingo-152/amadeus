@@ -241,7 +241,7 @@ index 91772bf..0587893 100644
  
    /* ---------------------------------------------------------------- init */
 diff --git a/index.html b/index.html
-index c988d13..a59fc0b 100644
+index c988d13..881b355 100644
 --- a/index.html
 +++ b/index.html
 @@ -17,7 +17,12 @@
@@ -251,10 +251,10 @@ index c988d13..a59fc0b 100644
 -    <script src="./amadeus-ui/phone/amadeus-phone.js"></script>
 +    <script src="./amadeus-ui/phone/amadeus-phone.js?v=float2"></script>
 +    <!-- Desktop float in the Windows shell: drag the closed phone out of the window (no-op in a browser) -->
-+    <script src="./amadeus-ui/phone/amadeus-float-win.js?v=float2"></script>
++    <script src="./amadeus-ui/phone/amadeus-float-win.js?v=float4"></script>
 +    <!-- AMADEUS-RESIZE: 3-pane resizable splitters + small-window responsive layout -->
-+    <link rel="stylesheet" href="./amadeus-ui/amadeus-resize.css?v=float3">
-+    <script src="./amadeus-ui/amadeus-resize.js?v=float3"></script>
++    <link rel="stylesheet" href="./amadeus-ui/amadeus-resize.css?v=float4">
++    <script src="./amadeus-ui/amadeus-resize.js?v=float4"></script>
      <!-- Mini mode inside Amadeus.app: transparent backdrop + click-through outside the phone (no-op in a browser). Revert: index.html.bak-pre-mini -->
      <script src="./amadeus-ui/phone/amadeus-mini-app.js"></script>
      <!-- AMA-23 calls inside Amadeus.app: hold back idle lines while she is away, the app rings instead (no-op in a browser). Revert: index.html.bak-pre-call -->
