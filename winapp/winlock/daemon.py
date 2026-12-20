@@ -188,14 +188,22 @@ class LockService:
         return lock_obj
 
     def _clear_lock_locked(self) -> None:
-        try:
-            self.blocker.unblock()
-        except OSError:
-            pass
         if self.proc_blocker is not None:
             self.proc_blocker.clear()
+        try:
+            self.blocker.unblock()
+        except OSError as exc:
+            # Sites are still blocked: keep the expired lock so the next tick (2 s) tries again.
+            if self.state["lock"].get("unlock_error") != str(exc):
+                self.state["lock"]["unlock_error"] = str(exc)
+                self._save_state()
+            return
         self.state["lock"] = None
         self._save_state()
+
+    def _unlock_pending(self) -> bool:
+        """The lock has expired but hosts could not be cleaned yet."""
+        return "unlock_error" in (self.state.get("lock") or {})
 
     def status(self, *, now: datetime | None = None) -> dict[str, Any]:
         self.tick_once(now=now)
@@ -224,7 +232,7 @@ class LockService:
         cur = now or datetime.now().astimezone()
         end_dt = cur + timedelta(minutes=dur)
         with self._lock:
-            if self.state.get("lock") is not None:
+            if self.state.get("lock") is not None and not self._unlock_pending():
                 return 200, {"ok": True, "already_locked": True, "lock": dict(self.state["lock"])}
             try:
                 lock_obj = self._apply_lock_locked(kind, cur, end_dt, extra_categories=extra_categories)

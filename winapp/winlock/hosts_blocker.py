@@ -14,7 +14,7 @@ BEGIN_MARKER = "# >>> AMADEUS-LOCK-BEGIN >>>"
 END_MARKER = "# <<< AMADEUS-LOCK-END <<<"
 
 _FENCE_RE = re.compile(
-    rf"(?ms)^\s*{re.escape(BEGIN_MARKER)}.*?{re.escape(END_MARKER)}\r?\n?"
+    rf"(?ms)^[ \t]*{re.escape(BEGIN_MARKER)}.*?{re.escape(END_MARKER)}\r?\n?".encode("ascii")
 )
 
 
@@ -29,11 +29,11 @@ def flush_dns() -> bool:
         return False
 
 
-def _atomic_write(path: Path, content: str) -> None:
+def _atomic_write(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n" if os.name == "nt" else "\n") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(content)
         os.replace(tmp, path)
     except BaseException:
@@ -41,9 +41,9 @@ def _atomic_write(path: Path, content: str) -> None:
         raise
 
 
-def _strip_fence(text: str) -> str:
-    cleaned = _FENCE_RE.sub("", text)
-    return cleaned.rstrip("\r\n") + ("\n" if cleaned.strip() else "")
+def _strip_fence(raw: bytes) -> bytes:
+    """Remove our section only. The rest stays byte for byte: hosts may be in any ANSI code page (e.g. GBK)."""
+    return _FENCE_RE.sub(b"", raw)
 
 
 def render_fence(domains: list[str]) -> str:
@@ -86,12 +86,13 @@ class HostsBlocker:
 
     def block(self, domains: list[str]) -> int:
         self.ensure_backup()
-        existing = self.hosts_path.read_text(encoding="utf-8", errors="replace") if self.hosts_path.is_file() else ""
+        existing = self.hosts_path.read_bytes() if self.hosts_path.is_file() else b""
         base = _strip_fence(existing)
-        if base and not base.endswith("\n"):
-            base += "\n"
-        new_text = base + render_fence(domains)
-        _atomic_write(self.hosts_path, new_text)
+        eol = b"\r\n" if os.name == "nt" else b"\n"
+        if base and not base.endswith(b"\n"):
+            base += eol
+        fence = render_fence(domains).encode("utf-8").replace(b"\n", eol)
+        _atomic_write(self.hosts_path, base + fence)
         if self.do_flush_dns:
             flush_dns()
         return len(domains)
@@ -99,7 +100,7 @@ class HostsBlocker:
     def unblock(self) -> bool:
         if not self.hosts_path.is_file():
             return False
-        existing = self.hosts_path.read_text(encoding="utf-8", errors="replace")
+        existing = self.hosts_path.read_bytes()
         cleaned = _strip_fence(existing)
         if cleaned == existing:
             return False

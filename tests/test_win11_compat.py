@@ -99,3 +99,23 @@ def test_study_mode_skips_macos_shortcuts_on_win32(tmp_path: Path, monkeypatch: 
     assert gk.state.focus_mode is True
     assert spoken == []
     assert any(b.get("type") == "window_self" and b.get("op") == "shrink" for b in broadcasts)
+
+
+def test_shared_config_calendar_path_follows_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core import config
+
+    monkeypatch.setattr(config, "DEFAULT_SNAPSHOT_FILE", config.WIN_SNAPSHOT_FILE)
+    assert config.platform_snapshot_file(config.MAC_SNAPSHOT_FILE) == config.WIN_SNAPSHOT_FILE
+    assert config.platform_snapshot_file(None) == config.WIN_SNAPSHOT_FILE
+    assert config.platform_snapshot_file("data/state/calendar.json") == "data/state/calendar.json"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows calendar location")
+def test_desktop_writes_calendar_where_core_reads_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.agenda import calendar_from_config
+
+    repo = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(repo / "winapp" / "desktop"))
+    from amadeus_desktop.config import resolve_calendar_snapshot_path
+
+    assert resolve_calendar_snapshot_path(repo) == calendar_from_config(load_config()).path

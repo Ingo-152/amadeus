@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import zipfile
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from amadeus_desktop.app import DesktopController
 from amadeus_desktop.calendar_sync import parse_ics, sync_calendar_snapshot
-from amadeus_desktop.config import SettingsStore, resolve_core_dir, resolve_root
+from amadeus_desktop.config import SettingsStore, resolve_calendar_snapshot_path, resolve_core_dir, resolve_root
 from amadeus_desktop.diagnostics import export_diagnostics, sanitize_text
 from amadeus_desktop.hub_client import parse_sse_lines
 
@@ -95,6 +96,38 @@ def test_diagnostics_scrubs_secrets_and_excludes_keys_env(tmp_path: Path) -> Non
         log_text = zf.read("logs/core.log").decode("utf-8")
         assert "secret1234567890" not in log_text
         assert "my-secret-token-value-1234" not in log_text
+
+
+def test_calendar_path_honours_core_config(tmp_path: Path) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "amadeus.yaml").write_text(
+        "calendar:\n  snapshot_file: data/state/calendar.json\n", encoding="utf-8"
+    )
+    assert resolve_calendar_snapshot_path(tmp_path) == tmp_path / "data" / "state" / "calendar.json"
+
+
+def test_diagnostics_scrubs_calendar_feeds_and_bare_keys(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    (root / "desktop" / "data").mkdir(parents=True)
+    (root / "logs").mkdir()
+    gemini = "AIza" + "x" * 35
+    fish = "0123456789abcdef0123456789abcdef"
+    feed = "https://calendar.example.com/private-feedtoken/basic.ics"
+    odd_feed = "https://example.org/share?id=oddfeedtoken"
+    (root / "keys.env").write_text(f"FISH_API_KEY={fish}\n", encoding="utf-8")
+    settings = {"calendar": {"icsSources": [{"title": "Uni", "url": feed}, {"title": "Odd", "url": odd_feed}]}}
+    (root / "desktop" / "data" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    (root / "logs" / "core.log").write_text(
+        f"bad key {gemini}\nvoice {fish}\nGET {feed} 404\nGET {odd_feed} 404\n"
+        '{"GEMINI_API_KEY": "plainvalue123"}\nmax_tokens: 500\n',
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(export_diagnostics(root, dest_dir=tmp_path)) as zf:
+        everything = "\n".join(zf.read(n).decode("utf-8") for n in zf.namelist())
+        assert json.loads(zf.read("desktop/settings.json"))["calendar"]["icsSources"][0]["title"] == "Uni"
+    for secret in (gemini, fish, "feedtoken", "oddfeedtoken", "plainvalue123"):
+        assert secret not in everything
+    assert "max_tokens: 500" in everything
 
 
 class _FakeHub:

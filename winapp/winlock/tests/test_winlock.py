@@ -131,3 +131,46 @@ def test_lock_daemon_http_expiry_and_sleep_handover(tmp_path: Path) -> None:
         service.stop_background()
         server.shutdown()
         server.server_close()
+
+
+def test_hosts_blocker_keeps_other_bytes_unchanged(tmp_path: Path) -> None:
+    hosts = tmp_path / "hosts"
+    original = "# \u516c\u53f8\u5185\u7f51\r\n10.0.0.1 intranet\r\n\r\n".encode("gbk")
+    hosts.write_bytes(original)
+    blocker = HostsBlocker(hosts_path=hosts, do_flush_dns=False)
+    blocker.block(["youtube.com"])
+    assert hosts.read_bytes().startswith(original)
+    blocker.block(["reddit.com"])
+    assert blocker.unblock() is True
+    assert hosts.read_bytes() == original
+
+
+def test_failed_unlock_is_retried(tmp_path: Path, monkeypatch) -> None:
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1 localhost\n", encoding="utf-8")
+    service = LockService(
+        blocklist_path=_blocklist_path(), state_dir=tmp_path / "state", hosts_path=hosts, flush_dns=False, admin_override=True
+    )
+    now = datetime.now().astimezone()
+    service.start_lock(duration_min=5, now=now)
+    later = now + timedelta(minutes=6)
+
+    def denied() -> bool:
+        raise PermissionError("hosts is in use")
+
+    with monkeypatch.context() as m:
+        m.setattr(service.blocker, "unblock", denied)
+        service.tick_once(now=later)
+    assert BEGIN_MARKER in hosts.read_text(encoding="utf-8")
+    assert service.state["lock"]["unlock_error"] == "hosts is in use"
+
+    # A new lock is not mistaken for the expired one
+    _, res = service.start_lock(duration_min=5, now=later)
+    assert "already_locked" not in res
+
+    with monkeypatch.context() as m:
+        m.setattr(service.blocker, "unblock", denied)
+        service.tick_once(now=later + timedelta(minutes=6))
+    service.tick_once(now=later + timedelta(minutes=6))
+    assert service.state["lock"] is None
+    assert BEGIN_MARKER not in hosts.read_text(encoding="utf-8")

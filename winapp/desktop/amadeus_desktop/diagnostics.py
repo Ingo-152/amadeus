@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import re
 import zipfile
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from amadeus_desktop.config import (
+    load_keys_env,
     read_version,
     resolve_blocklist_path,
     resolve_core_dir,
@@ -17,17 +21,38 @@ from amadeus_desktop.config import (
 )
 
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)(OPENROUTER_API_KEY|FISH_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)\s*=\s*\S+"),
+    # KEY=value, KEY: value and "KEY": "value"
+    re.compile(r"(?i)\b([A-Z0-9_]*API_KEY)(\"?\s*[=:]\s*\"?)[^\s\",}]+"),
     re.compile(r"\b(sk|pk|rk)[-_][A-Za-z0-9_-]{12,}"),
     re.compile(r"(?i)Bearer\s+[A-Za-z0-9._-]{12,}"),
+    re.compile(r"\bAIza[A-Za-z0-9_-]{20,}"),
+    # Calendar feeds: the address itself grants access
+    re.compile(r"(?i)\b(?:webcals?://|https?://[^\s\"'<>]*(?:\.ics\b|/ical/))[^\s\"'<>]*"),
 ]
 
 
-def sanitize_text(text: str) -> str:
+def _known_secrets(root: Path) -> list[str]:
+    """Literal values to remove wherever they appear: keys from keys.env and calendar feed addresses."""
+    found = [
+        v for k, v in load_keys_env(root).items() if re.search(r"(?i)KEY|TOKEN|SECRET|PASSWORD", k) and len(v) >= 8
+    ]
+    try:
+        data: Any = json.loads((resolve_desktop_data_dir(root) / "settings.json").read_text(encoding="utf-8"))
+        sources = data["calendar"]["icsSources"]
+        found += [str(s["url"]) for s in sources if isinstance(s, dict) and s.get("url")]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    found += [json.dumps(s, ensure_ascii=False)[1:-1] for s in found]  # as escaped inside JSON files
+    return sorted(set(found), key=len, reverse=True)
+
+
+def sanitize_text(text: str, secrets: Iterable[str] = ()) -> str:
     out = text
+    for secret in secrets:
+        out = out.replace(secret, "[REDACTED]")
     for idx, pat in enumerate(_SECRET_PATTERNS):
         if idx == 0:
-            out = pat.sub(r"\1=[REDACTED]", out)
+            out = pat.sub(r"\1\2[REDACTED]", out)
         else:
             out = pat.sub("[REDACTED]", out)
     return out
@@ -66,6 +91,7 @@ def export_diagnostics(root: Path, dest_dir: Path | None = None) -> Path:
                     rel = p.relative_to(root).as_posix()
                     candidates.append((p, rel))
 
+    secrets = _known_secrets(root)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("MANIFEST.txt", f"Amadeus Win11 diagnostics\nversion={read_version(root)}\ngenerated={stamp}\n")
         for src, arcname in candidates:
@@ -73,7 +99,7 @@ def export_diagnostics(root: Path, dest_dir: Path | None = None) -> Path:
                 continue
             try:
                 raw = src.read_text(encoding="utf-8", errors="replace")
-                zf.writestr(arcname, sanitize_text(raw))
+                zf.writestr(arcname, sanitize_text(raw, secrets))
             except OSError:
                 continue
     return zip_path

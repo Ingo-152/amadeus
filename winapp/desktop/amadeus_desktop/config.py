@@ -46,6 +46,25 @@ def resolve_blocklist_path(root: Path) -> Path:
     return root / "macapp" / "blocklist.yaml"
 
 
+MAC_SNAPSHOT_FILE = "~/Library/Application Support/Amadeus/calendar.json"
+WIN_SNAPSHOT_FILE = "~/AppData/Local/Amadeus/calendar.json"
+
+
+def resolve_calendar_snapshot_path(root: Path) -> Path:
+    """The file Core reads its calendar from (same rules as `core.config.platform_snapshot_file`)."""
+    core_dir = resolve_core_dir(root)
+    configured = None
+    try:
+        data = yaml.safe_load((core_dir / "config" / "amadeus.yaml").read_text(encoding="utf-8")) or {}
+        configured = (data.get("calendar") or {}).get("snapshot_file")
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        pass
+    if not configured or configured == MAC_SNAPSHOT_FILE:
+        configured = WIN_SNAPSHOT_FILE
+    p = Path(str(configured)).expanduser()
+    return p if p.is_absolute() else core_dir / p
+
+
 def resolve_olv_dir(root: Path) -> Path:
     env_olv = os.environ.get("AMADEUS_OLV_DIR")
     if env_olv:

@@ -26,7 +26,7 @@ from amadeus_desktop.config import (
     read_core_timezone,
     read_version,
     resolve_blocklist_path,
-    resolve_core_dir,
+    resolve_calendar_snapshot_path,
     resolve_desktop_data_dir,
     resolve_logs_dir,
     resolve_root,
@@ -349,7 +349,7 @@ class DesktopController:
     def refresh_calendar(self) -> dict[str, Any]:
         tz_setting = read_core_timezone(self.root)
         tz_name = _system_tz_name() if tz_setting == "system" else tz_setting
-        snap_path = resolve_core_dir(self.root) / "data" / "state" / "calendar.json"
+        snap_path = resolve_calendar_snapshot_path(self.root)
         sources = list(self.settings.data.get("calendar", {}).get("icsSources", []))
         res = sync_calendar_snapshot(sources, snap_path, tz_name=tz_name)
         events = res["snapshot"].get("events", [])
