@@ -34,6 +34,7 @@ from amadeus_desktop.config import (
     write_core_timezone,
 )
 from amadeus_desktop.diagnostics import export_diagnostics
+from amadeus_desktop.float_window import FloatWindow
 from amadeus_desktop.hub_client import HubClient
 from amadeus_desktop.lock_client import LockDaemonClient
 from amadeus_desktop.overlay import DimOverlay, bring_hwnd_to_front, set_hwnd_click_through, set_hwnd_on_top
@@ -76,6 +77,11 @@ class StaticUIServer:
             self._server = None
 
 
+def _olv_url() -> str:
+    """OLV sends no Cache-Control; a new query makes WebView2 fetch the current index.html."""
+    return f"http://127.0.0.1:12393/?v={int(time.time())}"
+
+
 def _system_tz_name() -> str:
     try:
         from tzlocal import get_localzone_name
@@ -109,7 +115,7 @@ class DesktopController:
         hub: HubClient | None = None,
         overlay: DimOverlay | None = None,
         lock_client: LockDaemonClient | None = None,
-        on_ui_event: Callable[[str, dict[str, Any]], None] | None = None,
+        on_ui_event: Callable[[str, dict[str, Any]], Any] | None = None,
     ) -> None:
         self.root = root
         self.settings = settings or SettingsStore.load(resolve_desktop_data_dir(root) / "settings.json")
@@ -123,6 +129,7 @@ class DesktopController:
         self.on_ui_event = on_ui_event
         self._lock = threading.Lock()
         self._countdown_token = 0
+        self.floating = False  # the phone is out on the desktop (set by DesktopApp)
 
         self.call_state: dict[str, Any] = {
             "phase": "idle",
@@ -148,9 +155,10 @@ class DesktopController:
         self._last_ring: str = ""
         self._calendar_today: list[dict[str, Any]] = []
 
-    def _emit_ui(self, event: str, payload: dict[str, Any] | None = None) -> None:
+    def _emit_ui(self, event: str, payload: dict[str, Any] | None = None) -> Any:
         if self.on_ui_event is not None:
-            self.on_ui_event(event, payload or {})
+            return self.on_ui_event(event, payload or {})
+        return None
 
     def _on_hub_state(self, snapshot: dict[str, Any]) -> None:
         ov = snapshot.get("overlay") or {}
@@ -455,11 +463,25 @@ class DesktopController:
             "perms": {"mic": "granted", "ax": "granted", "cal": "granted"},
         }
 
-    def handle_command(self, msg: dict[str, Any]) -> None:
+    def handle_command(self, msg: dict[str, Any]) -> Any:
         cmd = str(msg.get("cmd") or "")
         s = self.settings.data
         dirty = False
 
+        if cmd in ("floatStart", "floatShape", "floatDrag", "floatHome", "floatEnd", "soloDrag", "soloReveal"):
+            return self._emit_ui(cmd, msg)
+        if cmd == "setStageSolo":  # the page waits for the answer: the window has changed by then
+            solo = bool(msg.get("solo", False))
+            done = self._emit_ui("set_stage_solo", {**msg, "solo": solo})
+            s["stageSolo"] = solo
+            if solo:
+                s["miniMode"] = False
+            self.settings.save()
+            self._emit_ui("state_changed", {})
+            return done
+        if cmd == "toggleMini" and self.floating:
+            self._emit_ui("restore_big", {})
+            return
         if cmd == "ready":
             self._emit_ui("state_changed", {})
             return
@@ -487,7 +509,7 @@ class DesktopController:
             self._emit_ui("set_on_top", {"onTop": s["onTop"]})
             dirty = True
         elif cmd == "showHide":
-            if s.get("miniMode"):
+            if s.get("miniMode") and not self.floating:
                 s["miniMode"] = False
                 s["visible"] = True
                 self._emit_ui("set_mini", {"mini": False})
@@ -501,20 +523,6 @@ class DesktopController:
             if s["miniMode"]:
                 s["stageSolo"] = False
             self._emit_ui("set_mini", {"mini": s["miniMode"]})
-            dirty = True
-        elif cmd == "setStageSolo":
-            solo = bool(msg.get("solo", False))
-            s["stageSolo"] = solo
-            if solo:
-                s["miniMode"] = False
-            self._emit_ui(
-                "set_stage_solo",
-                {
-                    "solo": solo,
-                    "stageWidth": msg.get("stageWidth"),
-                    "stageHeight": msg.get("stageHeight"),
-                },
-            )
             dirty = True
         elif cmd == "devMode":
             s["devMode"] = not s.get("devMode", False)
@@ -629,9 +637,8 @@ class _JsBridgeApi:
     def __init__(self, controller: DesktopController) -> None:
         self._controller = controller
 
-    def send(self, msg: dict[str, Any]) -> None:
-        if isinstance(msg, dict):
-            self._controller.handle_command(msg)
+    def send(self, msg: dict[str, Any]) -> Any:
+        return self._controller.handle_command(msg) if isinstance(msg, dict) else None
 
 
 def _find_window_hwnd(title_prefix: str) -> int:
@@ -682,7 +689,37 @@ class DesktopApp:
         self._main_ready = threading.Event()
         self._shutting_down = False
         self._olv_loaded = False
-        self._pre_solo_size: tuple[int, int] | None = None
+        self.float = FloatWindow(self._main_hwnd)
+
+    def _main_hwnd(self) -> int:
+        try:
+            return int(self.main_win.native.Handle.ToInt64())
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _start_float(self, msg: dict[str, Any]) -> bool:
+        if not self.float.start(msg):
+            return False
+        self.controller.floating = True
+        self.controller.settings.data["miniMode"] = True
+        return True
+
+    def _end_float(self, *, wipe: bool = False) -> None:
+        s = self.controller.settings.data
+        self.controller.floating = False
+        if self.float.end(topmost=bool(s.get("onTop", False)), wipe=wipe):
+            s["miniMode"] = False
+
+    def _restore_big(self) -> None:
+        self._page_mini(False)
+
+    def _page_mini(self, mini: bool) -> bool:
+        """The phone page switches itself (and floats the phone). False: no such page is loaded."""
+        try:
+            fn = "window.amadeus && window.amadeus.miniSet"
+            return bool(self.main_win.evaluate_js(f"!!({fn}) && (window.amadeus.miniSet({json.dumps(mini)}), true)"))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _push_state_to(self, win: Any) -> None:
         if win is None:
@@ -697,17 +734,33 @@ class DesktopApp:
         for w in (self.call_win, self.menu_win, self.settings_win, self.lock_win):
             self._push_state_to(w)
 
-    def _on_ui_event(self, event: str, payload: dict[str, Any]) -> None:
+    def _on_ui_event(self, event: str, payload: dict[str, Any]) -> Any:
         if event == "state_changed":
             self._push_all_states()
+        elif event == "floatStart":
+            return self._start_float(payload)
+        elif event == "floatShape":
+            self.float.update(payload)
+        elif event == "floatDrag":
+            self.float.drag(payload)
+        elif event == "floatHome":
+            return self.float.home(payload)
+        elif event == "floatEnd":
+            self._end_float(wipe=bool(payload.get("wipe")))
+        elif event == "soloDrag":
+            self.float.drag_solo(payload)
+        elif event == "soloReveal":
+            self.float.reveal()
+        elif event == "restore_big":
+            self._restore_big()
         elif event == "set_mini":
-            self._apply_mini_size(bool(payload.get("mini")))
+            mini = bool(payload.get("mini"))
+            if not self._page_mini(mini):
+                self._apply_mini_size(mini)
         elif event == "set_stage_solo":
-            self._apply_stage_solo(
-                bool(payload.get("solo")),
-                payload.get("stageWidth"),
-                payload.get("stageHeight"),
-            )
+            if payload["solo"]:
+                return self.float.start_solo(payload)
+            return self.float.end_solo(hide=bool(payload.get("hide")))
         elif event == "set_visible":
             if self.main_win is not None:
                 if payload.get("visible"):
@@ -747,7 +800,7 @@ class DesktopApp:
                     w.hide()
         elif event == "reload_main":
             if self.main_win is not None:
-                self.main_win.load_url("http://127.0.0.1:12393")
+                self.main_win.load_url(_olv_url())
         elif event == "open_folder":
             path = str(payload.get("path") or resolve_logs_dir(self.root))
             if os.name == "nt":
@@ -763,25 +816,6 @@ class DesktopApp:
                 self.main_win.resize(360, 640)
             else:
                 self.main_win.resize(1080, 720)
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _apply_stage_solo(self, solo: bool, stage_w: Any = None, stage_h: Any = None) -> None:
-        if self.main_win is None:
-            return
-        try:
-            cur_w = int(getattr(self.main_win, "width", 1080) or 1080)
-            cur_h = int(getattr(self.main_win, "height", 720) or 720)
-            if solo:
-                if self._pre_solo_size is None:
-                    self._pre_solo_size = (cur_w, cur_h)
-                target_w = max(460, min(860, int(stage_w or 620)))
-                target_h = max(500, int(stage_h or cur_h))
-                self.main_win.resize(target_w, target_h)
-            else:
-                restore_w, restore_h = self._pre_solo_size or (1080, 720)
-                self._pre_solo_size = None
-                self.main_win.resize(restore_w, restore_h)
         except Exception:  # noqa: BLE001
             pass
 
@@ -857,17 +891,18 @@ class DesktopApp:
         (function(){
           if (window.__amadeusHotkeysInstalled) return;
           window.__amadeusHotkeysInstalled = true;
+          const hasPhone = () => !!(window.amadeus && window.amadeus.miniSet); // the phone page has its own M key
           document.addEventListener('keydown', function(e){
             const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
             if (tag === 'input' || tag === 'textarea' || (document.activeElement && document.activeElement.isContentEditable)) return;
-            if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'm') {
+            if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'm' && !hasPhone()) {
               window.pywebview && window.pywebview.api && window.pywebview.api.send({cmd: 'toggleMini'});
             } else if (e.ctrlKey && e.key === ',') {
               window.pywebview && window.pywebview.api && window.pywebview.api.send({cmd: 'settings'});
             }
           });
           document.addEventListener('dblclick', function(){
-            if (window.innerWidth <= 420) {
+            if (window.innerWidth <= 420 && !hasPhone()) {
               window.pywebview && window.pywebview.api && window.pywebview.api.send({cmd: 'toggleMini'});
             }
           });
@@ -890,7 +925,7 @@ class DesktopApp:
                     self._olv_loaded = True
                     if self.main_win is not None:
                         try:
-                            self.main_win.load_url("http://127.0.0.1:12393")
+                            self.main_win.load_url(_olv_url())
                             time.sleep(1.5)
                             self._inject_companion_hotkeys()
                         except Exception:  # noqa: BLE001
@@ -901,6 +936,7 @@ class DesktopApp:
                     except Exception:  # noqa: BLE001
                         pass
 
+            self.float.refresh()
             self.controller.poll_lock_presence()
             now_mono = time.monotonic()
             if now_mono - last_cal_sync >= 60.0:
@@ -1007,7 +1043,7 @@ class DesktopApp:
         self.controller.hub.start()
         self._start_tray()
 
-        self.controller.settings.data["visible"] = True
+        self.controller.settings.data.update(visible=True, miniMode=False, stageSolo=False)
         self.main_win = webview.create_window(
             "Amadeus",
             self.ui_server.url("connecting.html"),
@@ -1018,6 +1054,8 @@ class DesktopApp:
         )
 
         def on_main_loaded() -> None:
+            self.float.end_solo(animate=False)  # a fresh page starts docked, in the normal window
+            self._end_float()
             self._main_ready.set()
             self._inject_companion_hotkeys()
 

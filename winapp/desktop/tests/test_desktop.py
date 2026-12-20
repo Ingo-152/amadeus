@@ -210,17 +210,18 @@ def test_desktop_controller_commands_and_hub_actions(tmp_path: Path) -> None:
     assert ctrl.settings.data["miniMode"] is True
     assert ("set_mini", {"mini": True}) in events
 
-    ctrl.handle_command({"cmd": "setStageSolo", "solo": True, "stageWidth": 620, "stageHeight": 720})
+    rect = {"x": 300, "y": 0, "w": 620, "h": 720}
+    ctrl.handle_command({"cmd": "setStageSolo", "solo": True, "rect": rect})
     assert ctrl.settings.data["stageSolo"] is True
     assert ctrl.settings.data["miniMode"] is False
-    assert ("set_stage_solo", {"solo": True, "stageWidth": 620, "stageHeight": 720}) in events
+    assert ("set_stage_solo", {"cmd": "setStageSolo", "solo": True, "rect": rect}) in events
 
     ctrl.handle_command({"cmd": "setStageSolo", "solo": False})
     assert ctrl.settings.data["stageSolo"] is False
     assert ctrl.settings.data["miniMode"] is False
-    assert ("set_stage_solo", {"solo": False, "stageWidth": None, "stageHeight": None}) in events
+    assert ("set_stage_solo", {"cmd": "setStageSolo", "solo": False}) in events
 
-    ctrl.handle_command({"cmd": "setStageSolo", "solo": True, "stageWidth": 620, "stageHeight": 720})
+    ctrl.handle_command({"cmd": "setStageSolo", "solo": True, "rect": rect})
     ctrl.handle_command({"cmd": "toggleMini"})
     assert ctrl.settings.data["miniMode"] is True
     assert ctrl.settings.data["stageSolo"] is False

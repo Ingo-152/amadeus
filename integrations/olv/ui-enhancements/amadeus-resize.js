@@ -7,6 +7,7 @@
   const STORE_KEY = "amadeus.paneLayout.v1";
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const easeOut = (u) => 1 - (1 - u) * (1 - u);
 
   function loadPrefs() {
     try {
@@ -127,6 +128,21 @@
     rootEl.classList.toggle("amd-side-xs", st.labOpen && st.sideW < 220);
     rootEl.classList.toggle("amd-stage-narrow", st.stageW < 360);
     rootEl.classList.toggle("amd-stage-xs", st.stageW < 250);
+    rootEl.classList.remove("amd-solo-compact");
+  }
+
+  // Popped-out stage: below this size the dialogue box has no room for its lines, so only the character stays.
+  function soloFit(W, H) {
+    const c = document.documentElement.classList;
+    const k = c.contains("amd-solo-compact") ? 20 : 0; // no flicker at the limit
+    const compact = W < 340 + k || H < 520 + k;
+    c.toggle("amd-stage-narrow", W < 360);
+    c.toggle("amd-stage-xs", W < 250);
+    if (compact && !c.contains("amd-solo-compact")) {
+      const f = document.activeElement;
+      if (f && f.closest && f.closest('[data-amd="footer"]')) f.blur();
+    }
+    c.toggle("amd-solo-compact", compact);
   }
 
   function sync(W, H, PW, PH, isMini) {
@@ -456,22 +472,6 @@
     });
   }
 
-  function notifyHostSolo(solo, stageW, stageH) {
-    try {
-      const api = window.pywebview && window.pywebview.api;
-      if (api && typeof api.send === "function") {
-        api.send({
-          cmd: "setStageSolo",
-          solo: !!solo,
-          stageWidth: stageW ? Math.round(stageW) : undefined,
-          stageHeight: stageH ? Math.round(stageH) : undefined,
-        });
-        return true;
-      }
-    } catch (e) { /* ignore */ }
-    return false;
-  }
-
   function exitInstant() {
     if (!isSolo && !soloBusy) return;
     isSolo = false;
@@ -490,6 +490,103 @@
     relayout();
   }
 
+  /* Windows shell: the stage does not move on the screen. The phone and the terminal leave, the window closes to the
+     stage and becomes a window of exactly that size; docking back is the reverse. */
+  const swap = (on) => document.documentElement.classList.toggle("amd-win-swap", on);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Run `apply` in the frame in which the page gets its new size, so no frame shows the wrong layout.
+  function onNextSize(apply) {
+    let done = false;
+    const run = () => { if (done) return; done = true; window.removeEventListener("resize", run, true); apply(); };
+    window.addEventListener("resize", run, true);
+    return run;
+  }
+  function soloLayout() {
+    isSolo = true;
+    document.body.classList.add("amd-stage-solo");
+    document.body.classList.remove("amd-lab-open", "amd-solo-anim");
+    updateSoloBtn();
+    relayout();
+  }
+  function dockedLayout() {
+    isSolo = false;
+    document.body.classList.remove("amd-stage-solo");
+    if (wasLabOpen) document.body.classList.add("amd-lab-open");
+    updateSoloBtn();
+    relayout();
+  }
+
+  async function hostEnter(stageEl, phoneEl, sideEl, P, m) {
+    soloBusy = true;
+    P.setMoving(true);
+    wasLabOpen = document.body.classList.contains("amd-lab-open");
+    document.body.classList.add("amd-solo-anim");
+    spawnClaspGlints(stageEl, m.pos, m.pos.s, false);
+    P.unlatch("R");
+    await sleep(110);
+    if (wasLabOpen && sideEl) { sideEl.style.opacity = "0"; sideEl.style.transform = "translateX(-24px)"; }
+    phoneEl.style.opacity = "0";
+    P.tween({ ...m.pos }, { x: m.pos.x - 70, y: m.pos.y, s: m.pos.s }, 240);
+    await sleep(250);
+    const r = stageEl.getBoundingClientRect();
+    const apply = onNextSize(soloLayout);
+    swap(true);
+    await A.soloWin.enter({ x: r.left, y: r.top, w: r.width, h: r.height });
+    apply();
+    if (sideEl) { sideEl.style.opacity = ""; sideEl.style.transform = ""; }
+    phoneEl.style.opacity = "";
+    window.dispatchEvent(new Event("resize"));
+    await A.soloWin.reveal();
+    swap(false);
+    P.setMoving(false);
+    soloBusy = false;
+  }
+
+  async function hostExit(stageEl, phoneEl, P, m) {
+    soloBusy = true;
+    P.setMoving(true);
+    phoneEl.style.opacity = "0";
+    P.setClasps("R", false);
+    const apply = onNextSize(dockedLayout);
+    swap(true);
+    await A.soloWin.exit(false);
+    apply();
+    relayout();
+    window.dispatchEvent(new Event("resize"));
+    await A.soloWin.reveal();
+    swap(false);
+    const L = P.getMetrics().LARGE;
+    P.place(L.x - 70, L.y, L.s);
+    document.body.classList.add("amd-solo-anim");
+    await A.soloWin.frame();
+    phoneEl.style.opacity = "1";
+    await new Promise((done) => P.tween({ x: L.x - 70, y: L.y, s: L.s }, { ...L }, 260, easeOut, done));
+    P.latch("R");
+    spawnClaspGlints(stageEl, L, L.s, true);
+    await sleep(300);
+    document.body.classList.remove("amd-solo-anim");
+    phoneEl.style.opacity = "";
+    P.setMoving(false);
+    soloBusy = false;
+    relayout();
+    window.dispatchEvent(new Event("resize"));
+  }
+
+  // Stage window -> phone on the desktop: the window is not shown while the page goes back to the docked layout.
+  async function leaveForPhone() {
+    if (!(A.soloWin && A.soloWin.available())) { exitInstant(); return; }
+    soloBusy = true;
+    const apply = onNextSize(dockedLayout);
+    swap(true);
+    await A.soloWin.exit(true);
+    for (let i = 0; i < 4; i++) await A.soloWin.frame();
+    apply();
+    relayout();
+    A.phone.setClasps("R", true);
+    swap(false);
+    soloBusy = false;
+  }
+
   function setStageSolo(on) {
     on = !!on;
     if (soloBusy || isSolo === on) return;
@@ -501,13 +598,18 @@
     if (!stageEl || !P || typeof P.getMetrics !== "function") return;
     const m = P.getMetrics();
     if (m.moving) return;
+    if (A.soloWin && A.soloWin.available()) {
+      (on ? hostEnter(stageEl, phoneEl, sideEl, P, m) : hostExit(stageEl, phoneEl, P, m)).catch((e) => {
+        console.warn("[amadeus] stage window", e);
+        swap(false); P.setMoving(false); soloBusy = false; relayout();
+      });
+      return;
+    }
 
     if (on) {
       soloBusy = true;
       P.setMoving(true);
       wasLabOpen = document.body.classList.contains("amd-lab-open");
-      const preStageW = stageEl.getBoundingClientRect().width;
-      const preH = window.innerHeight;
 
       document.body.classList.add("amd-solo-anim");
       spawnClaspGlints(stageEl, m.pos, m.pos.s, false);
@@ -544,14 +646,11 @@
         soloBusy = false;
         updateSoloBtn();
         relayout();
-        const hasHost = notifyHostSolo(true, preStageW, preH);
         window.dispatchEvent(new Event("resize"));
-        if (hasHost) setTimeout(() => window.dispatchEvent(new Event("resize")), 180);
       }, 580);
     } else {
       soloBusy = true;
       P.setMoving(true);
-      const hasHost = notifyHostSolo(false);
 
       setTimeout(() => {
         isSolo = false;
@@ -585,6 +684,7 @@
             { x: offX, y: largeY, s: target.s },
             { x: largeX + 10, y: largeY, s: target.s },
             320,
+            easeOut,
             () => {
               P.tween(
                 { x: largeX + 10, y: largeY, s: target.s },
@@ -608,7 +708,7 @@
             window.dispatchEvent(new Event("resize"));
           }, 660);
         });
-      }, hasHost ? 120 : 0);
+      }, 0);
     }
   }
 
@@ -617,12 +717,14 @@
     enter: () => setStageSolo(true),
     exit: () => setStageSolo(false),
     exitInstant,
+    leaveForPhone,
     isSolo: () => isSolo,
   };
 
   A.resize = {
     sync,
     afterLayout,
+    soloFit,
     reset,
     getState: () => (cur ? Object.assign({}, cur) : null),
   };

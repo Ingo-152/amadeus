@@ -422,3 +422,34 @@ body.amd-solo-recoil [data-amd="stage"] {
   30% { opacity: 1; transform: translate(0px, -50%) scaleX(1.35); }
   100% { opacity: 0; transform: translate(-2px, -50%) scaleX(0.6); }
 }
+
+/* Popped-out stage too small for the dialogue box (soloFit): only the character, the title bar and the date stay */
+body.amd-stage-solo .amd-bar,
+body.amd-stage-solo .amd-name,
+body.amd-stage-solo [data-amd="subtitle"],
+body.amd-stage-solo [data-amd="footer"] {
+  transition: opacity 0.16s ease, visibility 0s;
+}
+
+html.amd-solo-compact body.amd-stage-solo .amd-bar,
+html.amd-solo-compact body.amd-stage-solo .amd-name,
+html.amd-solo-compact body.amd-stage-solo .amd-deriv,
+html.amd-solo-compact body.amd-stage-solo [data-amd="subtitle"],
+html.amd-solo-compact body.amd-stage-solo [data-amd="footer"] {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: opacity 0.16s ease, visibility 0s 0.16s;
+}
+
+html.amd-stage-xs body.amd-stage-solo .amd-title .t,
+html.amd-stage-xs body.amd-stage-solo .amd-date {
+  display: none !important;
+}
+
+html.amd-solo-compact body.amd-stage-solo [data-amd="footer"] {
+  position: absolute !important; /* the picture takes its place */
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
